@@ -1,0 +1,111 @@
+{
+  "traces": 306,
+  "success_rate": 0.8791,
+  "clean_rate": 0.9216,
+  "cost_per_successful_task": 0.068558,
+  "naive_cost_per_run": 0.060269,
+  "wasted_share": 0.1275,
+  "baseline_finished_detection": 0.1429,
+  "strict": {
+    "mode": "strict",
+    "detection_rate": 0.7937,
+    "detected": 50,
+    "detectable": 63,
+    "false_positive_traces": 0,
+    "legitimate_traces": 243,
+    "false_positive_rate": 0.0,
+    "per_label": {
+      "empty_streak": {
+        "hit": 8,
+        "n": 8,
+        "expected": "empty_streak"
+      },
+      "error_churn": {
+        "hit": 8,
+        "n": 8,
+        "expected": "error_churn"
+      },
+      "loop": {
+        "hit": 9,
+        "n": 9,
+        "expected": "loop"
+      },
+      "retry_loop": {
+        "hit": 0,
+        "n": 7,
+        "expected": "loop"
+      },
+      "silent_wrong": {
+        "hit": 0,
+        "n": 6,
+        "expected": null
+      },
+      "step_blowup": {
+        "hit": 8,
+        "n": 8,
+        "expected": "step_blowup"
+      },
+      "thrash": {
+        "hit": 7,
+        "n": 7,
+        "expected": "thrash"
+      },
+      "unused_work": {
+        "hit": 10,
+        "n": 10,
+        "expected": "unused_work"
+      }
+    }
+  },
+  "volatile": {
+    "mode": "volatile",
+    "detection_rate": 0.9048,
+    "detected": 57,
+    "detectable": 63,
+    "false_positive_traces": 11,
+    "legitimate_traces": 243,
+    "false_positive_rate": 0.0453,
+    "per_label": {
+      "empty_streak": {
+        "hit": 8,
+        "n": 8,
+        "expected": "empty_streak"
+      },
+      "error_churn": {
+        "hit": 8,
+        "n": 8,
+        "expected": "error_churn"
+      },
+      "loop": {
+        "hit": 9,
+        "n": 9,
+        "expected": "loop"
+      },
+      "retry_loop": {
+        "hit": 7,
+        "n": 7,
+        "expected": "loop"
+      },
+      "silent_wrong": {
+        "hit": 0,
+        "n": 6,
+        "expected": null
+      },
+      "step_blowup": {
+        "hit": 8,
+        "n": 8,
+        "expected": "step_blowup"
+      },
+      "thrash": {
+        "hit": 7,
+        "n": 7,
+        "expected": "thrash"
+      },
+      "unused_work": {
+        "hit": 10,
+        "n": 10,
+        "expected": "unused_work"
+      }
+    }
+  }
+}
