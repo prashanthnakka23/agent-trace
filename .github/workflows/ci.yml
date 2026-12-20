@@ -1,0 +1,113 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        # The README says 3.10+. Tested on both ends of that claim.
+        python-version: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: dev tooling
+        run: pip install -r requirements-dev.txt
+
+      # Gate 1. The README claims zero runtime dependencies.
+      - name: no runtime dependencies
+        run: make deps-check
+
+      - name: lint
+        run: ruff check trace eval
+
+      # Gate 2. The invariants that no amount of relocking the baseline can
+      # relax: zero false positives on legitimate traces in the shipped mode,
+      # trajectory scoring must beat the did-it-finish baseline, and the
+      # documented pagination trade must still reproduce in both directions.
+      - name: eval invariants and no drift
+        run: python eval/cases.py --check
+
+      - name: eval, printed in full
+        run: python eval/cases.py
+
+      - name: generate the fleet
+        run: python eval/traces.py
+
+      # Gate 3. Exit codes are the interface in CI, so they are asserted.
+      - name: a fleet inside budget exits 0
+        run: |
+          python trace/cli.py --traces data/fleet.jsonl --no-color \
+            --max-defect-rate 0.10 > /dev/null
+
+      - name: a fleet over budget exits 1
+        run: |
+          if python trace/cli.py --traces data/fleet.jsonl --no-color \
+               --max-defect-rate 0.01 > /dev/null; then
+            echo "an over-budget fleet exited 0; the gate does not gate"
+            exit 1
+          fi
+
+      # Gate 4. A malformed trace must stop the run, not be skipped. A loader
+      # that drops bad rows reports a quiet healthy fleet the day the emitter
+      # breaks.
+      - name: a malformed trace is refused, not skipped
+        run: |
+          python - <<'PY'
+          import sys, tempfile, pathlib
+          sys.path.insert(0, "trace")
+          from schema import BadTrace, load
+          p = pathlib.Path(tempfile.mkdtemp()) / "bad.jsonl"
+          p.write_text('{"trace_id":"a","steps":[{"kind":"tool","nope":1}]}\n')
+          try:
+              load(p)
+          except BadTrace as e:
+              print("refused:", e)
+          else:
+              print("a malformed trace loaded cleanly")
+              sys.exit(1)
+          PY
+
+      # Gate 5. used_in_answer=None means uninstrumented, never unused. Scoring
+      # it as waste would report every team that has not wired it up as burning
+      # everything on nothing.
+      - name: unknown attribution is not counted as waste
+        run: |
+          python - <<'PY'
+          import sys; sys.path.insert(0, "trace")
+          from detect import check_unused_work
+          from schema import Step, Trace
+          steps = [Step(index=i, tool="search", args_key=f"k{i}",
+                        used_in_answer=None) for i in range(6)]
+          t = Trace("t", "lookup", steps)
+          f = check_unused_work(t)
+          if f:
+              print("uninstrumented trace reported as waste:", f[0].detail)
+              sys.exit(1)
+          print("uninstrumented trace correctly not flagged")
+          PY
+
+      - name: prometheus rules parse
+        run: |
+          python - <<'PY'
+          import yaml
+          d = yaml.safe_load(open("observability/agent.rules.yml"))
+          groups = d["groups"]
+          assert len(groups) == 2, groups
+          names = {r.get("alert") for g in groups for r in g["rules"]}
+          for required in ("AgentTrajectoryQualityDegrading",
+                           "AgentAnsweringWithoutSucceeding"):
+              assert required in names, (required, names)
+          for g in groups:
+              for r in g["rules"]:
+                  assert "expr" in r and r["expr"].strip(), r
+          print(f"{sum(len(g['rules']) for g in groups)} rules ok")
+          PY
