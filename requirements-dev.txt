@@ -1,0 +1,3 @@
+# Needed to lint and to validate the Prometheus rules. Not needed to score traces.
+pyyaml==6.0.2
+ruff==0.8.6
