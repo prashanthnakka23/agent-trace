@@ -1,0 +1,103 @@
+# Prometheus rules for an agent fleet.
+#
+# The ordering is the argument. The success rate is the last thing here, not
+# the first, because by the time it moves the regression has been in production
+# for days. Trajectory quality degrades first: the agent starts taking more
+# steps, retrying more, re-reading what it already has. It still answers, so
+# every outcome-based metric stays flat.
+
+groups:
+  - name: agent-trace-recording
+    interval: 5m
+    rules:
+      - record: agent_trace:run_age_seconds
+        expr: time() - agent_trace_last_run_timestamp_seconds
+
+      # The gap between "it finished" and "it finished well". Widening means
+      # the agent is increasingly arriving by accident.
+      - record: agent_trace:quality_gap
+        expr: agent_trace_finished_rate - agent_trace_success_rate
+
+      - record: agent_trace:defect_rate_1d
+        expr: avg_over_time(agent_trace_defect_rate[1d])
+
+      - record: agent_trace:cost_per_task_ratio_7d
+        expr: |
+          agent_trace_cost_per_successful_task_usd
+            /
+          clamp_min(
+            avg_over_time(agent_trace_cost_per_successful_task_usd[7d] offset 7d),
+            0.0001
+          )
+
+  - name: agent-trace-alerting
+    rules:
+      # First, because it invalidates everything under it.
+      - alert: AgentTraceScoringStale
+        expr: agent_trace:run_age_seconds > 6 * 3600
+        for: 30m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Trajectory scoring has not run in 6h"
+          description: >
+            The textfile is stale, so every panel below is showing an old
+            number as if it were current. Scoring that stopped running looks
+            exactly like a fleet that stopped degrading.
+
+      # The early signal. Deliberately above the success-rate alert.
+      - alert: AgentTrajectoryQualityDegrading
+        expr: agent_trace:defect_rate_1d > 0.10
+        for: 2h
+        labels:
+          severity: ticket
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of trajectories are defective"
+          description: >
+            Loops, thrash or unrecovered errors. The agent is probably still
+            answering, so the success rate will not have moved yet. This is the
+            window where a prompt or tool change can be reverted cheaply,
+            before anybody outside the team has noticed.
+
+      # Cost per task, not cost per call. An agent that answers half its tasks
+      # at half the price is not cheaper, and a per-call metric cannot say so.
+      - alert: AgentCostPerTaskRising
+        expr: agent_trace:cost_per_task_ratio_7d > 1.4
+        for: 6h
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Cost per successful task is 40% above last week"
+          description: >
+            Either tasks are getting harder or the agent is working harder for
+            the same result. Check the step-count means per task class before
+            touching the model: a scaffolding change moves steps, a model change
+            usually moves tokens per step.
+
+      # The one page. A fleet that stops answering is an outage.
+      - alert: AgentSuccessRateCollapsed
+        expr: agent_trace_success_rate < 0.70
+        for: 15m
+        labels:
+          severity: page
+        annotations:
+          summary: "Agent success rate below 70%"
+          description: >
+            By the time this fires, AgentTrajectoryQualityDegrading has usually
+            been open for a day. If it has not been, that is worth a look after
+            the incident: it means the trajectory checks missed whatever this
+            was.
+
+      # The quiet one. Finishing while failing.
+      - alert: AgentAnsweringWithoutSucceeding
+        expr: agent_trace:quality_gap > 0.25
+        for: 4h
+        labels:
+          severity: ticket
+        annotations:
+          summary: "A quarter of runs answer but do not succeed"
+          description: >
+            Every one of these is a green row on a dashboard built on
+            completion. The agent is producing confident output that does not
+            hold up, which is worse than failing visibly: nothing retries and
+            nothing alerts downstream.
